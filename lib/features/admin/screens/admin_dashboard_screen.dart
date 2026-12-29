@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../data/models/user_model.dart';
 import '../../../data/services/auth_service.dart';
+import 'apartment_type_management_screen.dart';
 
 class AdminDashboardScreen extends StatelessWidget {
   final UserModel user;
@@ -55,19 +56,25 @@ class AdminDashboardScreen extends StatelessWidget {
 
               const SizedBox(height: 24),
 
-              const Card(
-                child: Padding(
-                  padding: EdgeInsets.all(24),
+              Card(
+                child: ListTile(
+                  leading: const Icon(Icons.category_outlined),
 
-                  child: Column(
-                    children: [
-                      Icon(Icons.admin_panel_settings_outlined, size: 48),
+                  title: const Text('Quản lý loại căn hộ'),
 
-                      SizedBox(height: 12),
+                  subtitle: const Text('Thêm, chỉnh sửa và quản lý danh mục'),
 
-                      Text('Dashboard quản trị viên'),
-                    ],
-                  ),
+                  trailing: const Icon(Icons.chevron_right),
+
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) =>
+                            const ApartmentTypeManagementScreen(),
+                      ),
+                    );
+                  },
                 ),
               ),
             ],
