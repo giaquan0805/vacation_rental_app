@@ -26,6 +26,24 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['admin', 'customer'];
     }
 
+    function validUsageCountUpdate() {
+      let oldCount = resource.data.get('usageCount', 0);
+      let newCount = request.resource.data.usageCount;
+
+      return request.resource.data.diff(resource.data)
+          .affectedKeys().hasOnly([
+            'usageCount', 'updatedAt'
+          ])
+        && oldCount is int
+        && newCount is int
+        && newCount >= 0
+        && (
+          newCount == oldCount + 1
+          || newCount == oldCount - 1
+        )
+        && request.resource.data.updatedAt == request.time;
+    }
+
     // Kiểm tra dữ liệu hồ sơ
     function validProfile(data) {
       return data.fullName is string
@@ -100,9 +118,12 @@ service cloud.firestore {
       // Chỉ Admin được thêm loại căn hộ
       allow create: if isAdmin()
         && request.resource.data.keys().hasOnly([
-          'name', 'description', 'createdAt', 'updatedAt'
+          'name', 'description', 'usageCount',
+          'createdAt', 'updatedAt'
         ])
         && validApartmentType(request.resource.data)
+        && request.resource.data.usageCount is int
+        && request.resource.data.usageCount == 0
         && request.resource.data.createdAt == request.time
         && request.resource.data.updatedAt == request.time;
 
@@ -115,8 +136,13 @@ service cloud.firestore {
         && validApartmentType(request.resource.data)
         && request.resource.data.updatedAt == request.time;
 
+      // Admin cập nhật bộ đếm sử dụng
+      allow update: if isAdmin()
+        && validUsageCountUpdate();
+
       // Chỉ Admin được xóa loại căn hộ
-      allow delete: if isAdmin();
+      allow delete: if isAdmin()
+        && resource.data.get('usageCount', 0) == 0;
     }
 
     // Collection amenities
@@ -137,9 +163,12 @@ service cloud.firestore {
       // Chỉ Admin được thêm tiện nghi
       allow create: if isAdmin()
         && request.resource.data.keys().hasOnly([
-          'name', 'description', 'createdAt', 'updatedAt'
+          'name', 'description', 'usageCount',
+          'createdAt', 'updatedAt'
         ])
         && validAmenity(request.resource.data)
+        && request.resource.data.usageCount is int
+        && request.resource.data.usageCount == 0
         && request.resource.data.createdAt == request.time
         && request.resource.data.updatedAt == request.time;
 
@@ -152,7 +181,118 @@ service cloud.firestore {
         && validAmenity(request.resource.data)
         && request.resource.data.updatedAt == request.time;
 
+      // Admin cập nhật bộ đếm sử dụng
+      allow update: if isAdmin()
+        && validUsageCountUpdate();
+
       // Chỉ Admin được xóa tiện nghi
+      allow delete: if isAdmin()
+        && resource.data.get('usageCount', 0) == 0;
+    }
+
+    // Collection apartments
+    match /apartments/{apartmentId} {
+
+      // Kiểm tra dữ liệu căn hộ
+      function validApartment(data) {
+        return data.name is string
+          && data.name.size() > 0
+          && data.name.size() <= 100
+
+          && data.description is string
+
+          && data.address is string
+          && data.address.size() > 0
+
+          && data.city is string
+          && data.city.size() > 0
+
+          && data.apartmentTypeId is string
+          && data.apartmentTypeId.size() > 0
+
+          && exists(
+            /databases/$(database)/documents/apartmentTypes/$(data.apartmentTypeId)
+          )
+
+          && data.amenityIds is list
+          && data.imageUrls is list
+
+          && data.pricePerNight is int
+          && data.pricePerNight > 0
+
+          && data.maxGuests is int
+          && data.maxGuests > 0
+
+          && data.bedrooms is int
+          && data.bedrooms >= 0
+
+          && data.bathrooms is int
+          && data.bathrooms > 0
+
+          && (data.area is int || data.area is float)
+          && data.area > 0
+
+          && data.status in [
+            'active',
+            'inactive',
+            'maintenance'
+          ];
+      }
+
+      // Admin xem toàn bộ căn hộ
+      // Customer chỉ xem căn hộ đang hoạt động
+      allow read: if isAdmin()
+        || (
+          isActiveUser()
+          && resource.data.status == 'active'
+        );
+
+      // Chỉ Admin được thêm căn hộ
+      allow create: if isAdmin()
+        && request.resource.data.keys().hasOnly([
+          'name',
+          'description',
+          'address',
+          'city',
+          'apartmentTypeId',
+          'amenityIds',
+          'imageUrls',
+          'pricePerNight',
+          'maxGuests',
+          'bedrooms',
+          'bathrooms',
+          'area',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && validApartment(request.resource.data)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      // Chỉ Admin được chỉnh sửa căn hộ
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data)
+            .affectedKeys().hasOnly([
+              'name',
+              'description',
+              'address',
+              'city',
+              'apartmentTypeId',
+              'amenityIds',
+              'imageUrls',
+              'pricePerNight',
+              'maxGuests',
+              'bedrooms',
+              'bathrooms',
+              'area',
+              'status',
+              'updatedAt'
+            ])
+        && validApartment(request.resource.data)
+        && request.resource.data.updatedAt == request.time;
+
+      // Chỉ Admin được xóa căn hộ
       allow delete: if isAdmin();
     }
   

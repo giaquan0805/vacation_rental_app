@@ -50,7 +50,30 @@ class ApartmentTypeService {
 
   // Xóa loại căn hộ
   Future<void> deleteApartmentType(String id) async {
-    await _collection.doc(id).delete();
+    final doc = _collection.doc(id);
+
+    await FirebaseFirestore.instance.runTransaction<void>((transaction) async {
+      final snapshot = await transaction.get(doc);
+
+      if (!snapshot.exists) {
+        throw StateError('Không tìm thấy loại căn hộ.');
+      }
+
+      final usageCount = snapshot.data()?['usageCount'] ?? 0;
+
+      if (usageCount is! int || usageCount < 0) {
+        throw StateError('Bộ đếm sử dụng không hợp lệ.');
+      }
+
+      if (usageCount > 0) {
+        throw StateError(
+          'Không thể xóa. Loại căn hộ đang được sử dụng '
+          'bởi $usageCount căn hộ.',
+        );
+      }
+
+      transaction.delete(doc);
+    });
   }
 
   // Kiểm tra dữ liệu đầu vào
@@ -66,5 +89,15 @@ class ApartmentTypeService {
     if (description.trim().length > 500) {
       throw ArgumentError('Mô tả không vượt quá 500 ký tự.');
     }
+  }
+
+  Future<List<ApartmentTypeModel>> getApartmentTypes() async {
+    final snapshot = await _collection
+        .orderBy('name')
+        .get(const GetOptions(source: Source.server));
+
+    return snapshot.docs
+        .map((doc) => ApartmentTypeModel.fromFirestore(doc))
+        .toList();
   }
 }

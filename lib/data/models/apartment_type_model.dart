@@ -4,6 +4,7 @@ class ApartmentTypeModel {
   final String id;
   final String name;
   final String description;
+  final int usageCount;
   final Timestamp? createdAt;
   final Timestamp? updatedAt;
 
@@ -11,11 +12,11 @@ class ApartmentTypeModel {
     required this.id,
     required this.name,
     this.description = '',
+    this.usageCount = 0,
     this.createdAt,
     this.updatedAt,
   });
 
-  // Chuyển dữ liệu Firestore thành ApartmentTypeModel
   factory ApartmentTypeModel.fromFirestore(
     DocumentSnapshot<Map<String, dynamic>> doc,
   ) {
@@ -29,16 +30,17 @@ class ApartmentTypeModel {
       id: doc.id,
       name: data['name'] ?? '',
       description: data['description'] ?? '',
+      usageCount: (data['usageCount'] as int?) ?? 0,
       createdAt: data['createdAt'] as Timestamp?,
       updatedAt: data['updatedAt'] as Timestamp?,
     );
   }
 
-  // Chuyển ApartmentTypeModel thành Map
   Map<String, dynamic> toMap() {
     return {
       'name': name,
       'description': description,
+      'usageCount': usageCount,
       'createdAt': createdAt ?? FieldValue.serverTimestamp(),
       'updatedAt': updatedAt ?? FieldValue.serverTimestamp(),
     };

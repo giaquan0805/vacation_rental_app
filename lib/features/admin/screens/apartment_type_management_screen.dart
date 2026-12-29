@@ -80,6 +80,8 @@ class _ApartmentTypeManagementScreenState
       _showMessage('Xóa loại căn hộ thành công.');
     } on FirebaseException catch (e) {
       _showMessage('Không thể xóa loại căn hộ: ${e.code}', isError: true);
+    } on StateError catch (e) {
+      _showMessage(e.message, isError: true);
     } catch (e) {
       _showMessage('Đã xảy ra lỗi. Vui lòng thử lại.', isError: true);
     }

@@ -4,6 +4,7 @@ import '../../../data/models/user_model.dart';
 import '../../../data/services/auth_service.dart';
 import 'apartment_type_management_screen.dart';
 import 'amenity_management_screen.dart';
+import 'apartment_management_screen.dart';
 
 class AdminDashboardScreen extends StatelessWidget {
   final UserModel user;
@@ -94,6 +95,27 @@ class AdminDashboardScreen extends StatelessWidget {
                       context,
                       MaterialPageRoute(
                         builder: (context) => const AmenityManagementScreen(),
+                      ),
+                    );
+                  },
+                ),
+              ),
+
+              Card(
+                child: ListTile(
+                  leading: const Icon(Icons.apartment_outlined),
+
+                  title: const Text('Quản lý căn hộ'),
+
+                  subtitle: const Text('Thêm, chỉnh sửa và quản lý căn hộ'),
+
+                  trailing: const Icon(Icons.chevron_right),
+
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => const ApartmentManagementScreen(),
                       ),
                     );
                   },

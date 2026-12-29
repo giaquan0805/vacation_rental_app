@@ -78,6 +78,8 @@ class _AmenityManagementScreenState extends State<AmenityManagementScreen> {
       _showMessage('Xóa tiện nghi thành công.');
     } on FirebaseException catch (e) {
       _showMessage('Không thể xóa tiện nghi: ${e.code}', isError: true);
+    } on StateError catch (e) {
+      _showMessage(e.message, isError: true);
     } catch (e) {
       _showMessage('Đã xảy ra lỗi. Vui lòng thử lại.', isError: true);
     }

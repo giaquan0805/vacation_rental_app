@@ -6,6 +6,7 @@ class AmenityModel {
   final String description;
   final Timestamp? createdAt;
   final Timestamp? updatedAt;
+  final int usageCount;
 
   AmenityModel({
     required this.id,
@@ -13,6 +14,7 @@ class AmenityModel {
     this.description = '',
     this.createdAt,
     this.updatedAt,
+    this.usageCount = 0,
   });
 
   // Chuyển dữ liệu Firestore thành AmenityModel
@@ -31,6 +33,7 @@ class AmenityModel {
       description: data['description'] ?? '',
       createdAt: data['createdAt'] as Timestamp?,
       updatedAt: data['updatedAt'] as Timestamp?,
+      usageCount: (data['usageCount'] as int?) ?? 0,
     );
   }
 
@@ -41,6 +44,7 @@ class AmenityModel {
       'description': description,
       'createdAt': createdAt ?? FieldValue.serverTimestamp(),
       'updatedAt': updatedAt ?? FieldValue.serverTimestamp(),
+      'usageCount': usageCount,
     };
   }
 }
