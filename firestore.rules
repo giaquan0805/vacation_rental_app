@@ -20,6 +20,12 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isActive == true;
     }
 
+    function isActiveUser() {
+      return isSignedIn()
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isActive == true
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['admin', 'customer'];
+    }
+
     // Kiểm tra dữ liệu hồ sơ
     function validProfile(data) {
       return data.fullName is string
@@ -75,6 +81,43 @@ service cloud.firestore {
       // Không cho phép xóa tài khoản trực tiếp từ ứng dụng
       allow delete: if false;
     }
+
+  // Collection apartmentTypes
+  match /apartmentTypes/{typeId} {
+
+    // Kiểm tra dữ liệu loại căn hộ
+    function validApartmentType(data) {
+      return data.name is string
+        && data.name.size() > 0
+        && data.name.size() <= 100
+        && data.description is string
+        && data.description.size() <= 500;
+    }
+
+    // Người dùng đang hoạt động được xem
+    allow read: if isActiveUser();
+
+    // Chỉ Admin được thêm loại căn hộ
+    allow create: if isAdmin()
+      && request.resource.data.keys().hasOnly([
+        'name', 'description', 'createdAt', 'updatedAt'
+      ])
+      && validApartmentType(request.resource.data)
+      && request.resource.data.createdAt == request.time
+      && request.resource.data.updatedAt == request.time;
+
+    // Chỉ Admin được cập nhật loại căn hộ
+    allow update: if isAdmin()
+      && request.resource.data.diff(resource.data)
+          .affectedKeys().hasOnly([
+            'name', 'description', 'updatedAt'
+          ])
+      && validApartmentType(request.resource.data)
+      && request.resource.data.updatedAt == request.time;
+
+    // Chỉ Admin được xóa loại căn hộ
+    allow delete: if isAdmin();
+  }
 
     // Mặc định từ chối truy cập các Collection chưa cấu hình
     match /{document=**} {
