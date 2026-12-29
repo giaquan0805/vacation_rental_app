@@ -1,0 +1,84 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Kiểm tra đã đăng nhập
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // Kiểm tra người dùng đang truy cập hồ sơ của chính mình
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Kiểm tra quyền Admin
+    function isAdmin() {
+      return isSignedIn()
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin'
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isActive == true;
+    }
+
+    // Kiểm tra dữ liệu hồ sơ
+    function validProfile(data) {
+      return data.fullName is string
+        && data.fullName.size() > 0
+        && data.fullName.size() <= 100
+        && data.phone is string
+        && data.avatarUrl is string;
+    }
+
+    // Collection users
+    match /users/{userId} {
+
+      // Customer chỉ xem hồ sơ của mình
+      // Admin có thể xem hồ sơ của mọi người dùng
+      allow get: if isOwner(userId) || isAdmin();
+
+      // Chỉ Admin được lấy danh sách người dùng
+      allow list: if isAdmin();
+
+      // Đăng ký tài khoản mới
+      allow create: if isOwner(userId)
+        && request.resource.data.keys().hasOnly([
+          'fullName', 'email', 'phone', 'avatarUrl',
+          'role', 'isActive', 'createdAt', 'updatedAt'
+        ])
+        && validProfile(request.resource.data)
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.role == 'customer'
+        && request.resource.data.isActive == true
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      // Người dùng cập nhật hồ sơ cá nhân
+      allow update: if isOwner(userId)
+        && resource.data.isActive == true
+        && request.resource.data.diff(resource.data)
+            .affectedKeys().hasOnly([
+              'fullName', 'phone', 'avatarUrl', 'updatedAt'
+            ])
+        && validProfile(request.resource.data)
+        && request.resource.data.updatedAt == request.time;
+
+      // Admin khóa hoặc mở khóa Customer
+      allow update: if isAdmin()
+        && resource.data.role == 'customer'
+        && request.resource.data.diff(resource.data)
+            .affectedKeys().hasOnly([
+              'isActive', 'updatedAt'
+            ])
+        && request.resource.data.isActive is bool
+        && request.resource.data.updatedAt == request.time;
+
+      // Không cho phép xóa tài khoản trực tiếp từ ứng dụng
+      allow delete: if false;
+    }
+
+    // Mặc định từ chối truy cập các Collection chưa cấu hình
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
