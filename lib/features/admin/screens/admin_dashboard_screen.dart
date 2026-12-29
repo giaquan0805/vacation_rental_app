@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../data/models/user_model.dart';
 import '../../../data/services/auth_service.dart';
 import 'apartment_type_management_screen.dart';
+import 'amenity_management_screen.dart';
 
 class AdminDashboardScreen extends StatelessWidget {
   final UserModel user;
@@ -72,6 +73,27 @@ class AdminDashboardScreen extends StatelessWidget {
                       MaterialPageRoute(
                         builder: (context) =>
                             const ApartmentTypeManagementScreen(),
+                      ),
+                    );
+                  },
+                ),
+              ),
+
+              Card(
+                child: ListTile(
+                  leading: const Icon(Icons.room_service_outlined),
+
+                  title: const Text('Quản lý tiện nghi'),
+
+                  subtitle: const Text('Thêm, chỉnh sửa và quản lý tiện nghi'),
+
+                  trailing: const Icon(Icons.chevron_right),
+
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => const AmenityManagementScreen(),
                       ),
                     );
                   },
