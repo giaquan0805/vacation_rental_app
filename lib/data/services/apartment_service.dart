@@ -1,5 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 
+import 'image_storage_service.dart';
 import '../models/apartment_model.dart';
 
 class ApartmentService {
@@ -14,6 +16,11 @@ class ApartmentService {
   CollectionReference<Map<String, dynamic>> get _amenities =>
       _firestore.collection('amenities');
 
+  // Tạo trước ID căn hộ
+  String createApartmentId() {
+    return _apartments.doc().id;
+  }
+
   // Lấy danh sách căn hộ theo thời gian thực (Admin)
   Stream<List<ApartmentModel>> watchApartments() {
     return _apartments.orderBy('name').snapshots().map((snapshot) {
@@ -27,9 +34,17 @@ class ApartmentService {
   Future<void> addApartment(ApartmentModel apartment) async {
     _validate(apartment);
 
-    final apartmentRef = _apartments.doc();
+    final apartmentRef = apartment.id.isEmpty
+        ? _apartments.doc()
+        : _apartments.doc(apartment.id);
 
     await _firestore.runTransaction<void>((transaction) async {
+      final snapshot = await transaction.get(apartmentRef);
+
+      if (snapshot.exists) {
+        throw StateError('ID căn hộ đã tồn tại.');
+      }
+
       // Danh sách Document cần tăng usageCount
       final changes = <DocumentReference<Map<String, dynamic>>, int>{
         _apartmentTypes.doc(apartment.apartmentTypeId): 1,
@@ -45,7 +60,10 @@ class ApartmentService {
   }
 
   // Cập nhật căn hộ
-  Future<void> updateApartment(ApartmentModel apartment) async {
+  Future<void> updateApartment(
+    ApartmentModel apartment, {
+    List<String>? expectedImageUrls,
+  }) async {
     _validate(apartment);
 
     final apartmentRef = _apartments.doc(apartment.id);
@@ -59,6 +77,15 @@ class ApartmentService {
       }
 
       final oldApartment = ApartmentModel.fromFirestore(snapshot);
+
+      // Kiểm tra hình ảnh có bị thay đổi bởi lần chỉnh sửa khác không
+      if (expectedImageUrls != null &&
+          !listEquals(oldApartment.imageUrls, expectedImageUrls)) {
+        throw StateError(
+          'Hình ảnh căn hộ đã thay đổi. '
+          'Vui lòng mở lại form và thử lại.',
+        );
+      }
 
       final changes = <DocumentReference<Map<String, dynamic>>, int>{};
 
@@ -99,10 +126,14 @@ class ApartmentService {
   }
 
   // Xóa căn hộ
-  Future<void> deleteApartment(String id) async {
+  // Xóa căn hộ và hình ảnh liên quan
+  Future<int> deleteApartment(String id) async {
     final apartmentRef = _apartments.doc(id);
 
-    await _firestore.runTransaction<void>((transaction) async {
+    // Xóa dữ liệu căn hộ trước, đồng thời lấy danh sách ảnh
+    final imageUrls = await _firestore.runTransaction<List<String>>((
+      transaction,
+    ) async {
       final snapshot = await transaction.get(apartmentRef);
 
       if (!snapshot.exists) {
@@ -123,7 +154,40 @@ class ApartmentService {
 
       // Xóa căn hộ
       transaction.delete(apartmentRef);
+
+      // Trả về danh sách URL ảnh sau khi Transaction thành công
+      return apartment.imageUrls.toList();
     });
+
+    // Xóa hình ảnh sau khi Firestore đã thành công
+    final imageStorageService = ImageStorageService();
+
+    int failedCount = 0;
+
+    for (final imageUrl in imageUrls.toSet()) {
+      // Bỏ qua những ảnh không thuộc Storage của căn hộ
+      if (!imageStorageService.isManagedImageUrl(
+        imageUrl: imageUrl,
+        apartmentId: id,
+      )) {
+        continue;
+      }
+
+      try {
+        final deleted = await imageStorageService.deleteImage(
+          imageUrl: imageUrl,
+          apartmentId: id,
+        );
+
+        if (!deleted) {
+          failedCount++;
+        }
+      } catch (_) {
+        failedCount++;
+      }
+    }
+
+    return failedCount;
   }
 
   // Xử lý tăng giảm usageCount
@@ -257,5 +321,18 @@ class ApartmentService {
         throw ArgumentError('URL hình ảnh phải là HTTPS hợp lệ.');
       }
     }
+  }
+
+  // Đọc URL hình ảnh trực tiếp từ Firestore Server
+  Future<List<String>?> readImageUrlsFromServer(String id) async {
+    final snapshot = await _apartments
+        .doc(id)
+        .get(const GetOptions(source: Source.server));
+
+    if (!snapshot.exists) {
+      return null;
+    }
+
+    return List<String>.from(snapshot.data()?['imageUrls'] ?? []);
   }
 }
