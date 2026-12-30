@@ -2,9 +2,11 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../data/models/user_model.dart';
 import '../../../data/services/auth_service.dart';
+
 import 'apartment_type_management_screen.dart';
 import 'amenity_management_screen.dart';
 import 'apartment_management_screen.dart';
+import 'booking_management_screen.dart';
 
 class AdminDashboardScreen extends StatelessWidget {
   final UserModel user;
@@ -31,6 +33,7 @@ class AdminDashboardScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Admin Dashboard'),
+
         actions: [
           IconButton(
             tooltip: 'Đăng xuất',
@@ -46,6 +49,7 @@ class AdminDashboardScreen extends StatelessWidget {
 
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
+
             children: [
               Text(
                 'Xin chào, ${user.fullName}',
@@ -58,6 +62,7 @@ class AdminDashboardScreen extends StatelessWidget {
 
               const SizedBox(height: 24),
 
+              // Quản lý loại căn hộ
               Card(
                 child: ListTile(
                   leading: const Icon(Icons.category_outlined),
@@ -80,6 +85,7 @@ class AdminDashboardScreen extends StatelessWidget {
                 ),
               ),
 
+              // Quản lý tiện nghi
               Card(
                 child: ListTile(
                   leading: const Icon(Icons.room_service_outlined),
@@ -101,6 +107,7 @@ class AdminDashboardScreen extends StatelessWidget {
                 ),
               ),
 
+              // Quản lý căn hộ
               Card(
                 child: ListTile(
                   leading: const Icon(Icons.apartment_outlined),
@@ -116,6 +123,28 @@ class AdminDashboardScreen extends StatelessWidget {
                       context,
                       MaterialPageRoute(
                         builder: (context) => const ApartmentManagementScreen(),
+                      ),
+                    );
+                  },
+                ),
+              ),
+
+              // Quản lý đơn đặt
+              Card(
+                child: ListTile(
+                  leading: const Icon(Icons.calendar_month_outlined),
+
+                  title: const Text('Quản lý đơn đặt'),
+
+                  subtitle: const Text('Xem và quản lý đơn đặt căn hộ'),
+
+                  trailing: const Icon(Icons.chevron_right),
+
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => const BookingManagementScreen(),
                       ),
                     );
                   },

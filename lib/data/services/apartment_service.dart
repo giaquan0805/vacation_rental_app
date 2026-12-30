@@ -144,8 +144,12 @@ class ApartmentService {
 
   // Xóa căn hộ
   // Xóa căn hộ và hình ảnh liên quan
+  // Xóa căn hộ và hình ảnh liên quan
   Future<int> deleteApartment(String id) async {
     final apartmentRef = _apartments.doc(id);
+
+    // Document ghi nhận lịch sử đặt căn hộ
+    final guardRef = _firestore.collection('apartmentBookingGuards').doc(id);
 
     // Xóa dữ liệu căn hộ trước, đồng thời lấy danh sách ảnh
     final imageUrls = await _firestore.runTransaction<List<String>>((
@@ -155,6 +159,16 @@ class ApartmentService {
 
       if (!snapshot.exists) {
         throw StateError('Không tìm thấy căn hộ.');
+      }
+
+      // Kiểm tra căn hộ đã có lịch sử đặt phòng hay chưa
+      final guardSnapshot = await transaction.get(guardRef);
+
+      if (guardSnapshot.exists) {
+        throw StateError(
+          'Không thể xóa căn hộ đã có lịch sử đặt phòng. '
+          'Bạn có thể chuyển căn hộ sang trạng thái ngừng hoạt động.',
+        );
       }
 
       final apartment = ApartmentModel.fromFirestore(snapshot);

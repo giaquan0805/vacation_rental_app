@@ -8,6 +8,7 @@ import '../../../data/services/apartment_service.dart';
 
 import '../widgets/apartment_filter_sheet.dart';
 import '../../../core/utils/price_formatter.dart';
+import '../../booking/screens/my_bookings_screen.dart';
 
 import 'apartment_detail_screen.dart';
 
@@ -350,6 +351,23 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         title: const Text('Vacation Rental'),
 
         actions: [
+          // Đơn đặt của tôi
+          IconButton(
+            tooltip: 'Đơn đặt của tôi',
+
+            icon: const Icon(Icons.receipt_long_outlined),
+
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => const MyBookingsScreen(),
+                ),
+              );
+            },
+          ),
+
+          // Đăng xuất
           IconButton(
             tooltip: 'Đăng xuất',
             onPressed: _logout,
