@@ -1,5 +1,9 @@
+import 'dart:typed_data';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show StorageException;
 
 import '../../../data/models/apartment_model.dart';
 import '../../../data/models/apartment_type_model.dart';
@@ -8,6 +12,7 @@ import '../../../data/models/amenity_model.dart';
 import '../../../data/services/apartment_service.dart';
 import '../../../data/services/apartment_type_service.dart';
 import '../../../data/services/amenity_service.dart';
+import '../../../data/services/image_storage_service.dart';
 
 class ApartmentFormScreen extends StatefulWidget {
   final ApartmentModel? apartment;
@@ -24,6 +29,13 @@ class _ApartmentFormScreenState extends State<ApartmentFormScreen> {
   final ApartmentService _service = ApartmentService();
   final ApartmentTypeService _typeService = ApartmentTypeService();
   final AmenityService _amenityService = AmenityService();
+  final ImageStorageService _imageStorageService = ImageStorageService();
+  final ImagePicker _imagePicker = ImagePicker();
+
+  late final String _apartmentId;
+  final List<String> _existingImageUrls = [];
+  final List<({XFile file, Uint8List bytes})> _newImages = [];
+  bool _isPickingImages = false;
 
   late final TextEditingController _nameController;
   late final TextEditingController _descriptionController;
@@ -34,7 +46,6 @@ class _ApartmentFormScreenState extends State<ApartmentFormScreen> {
   late final TextEditingController _bedroomsController;
   late final TextEditingController _bathroomsController;
   late final TextEditingController _areaController;
-  late final TextEditingController _imageUrlsController;
 
   List<ApartmentTypeModel> _apartmentTypes = [];
   List<AmenityModel> _amenities = [];
@@ -50,6 +61,7 @@ class _ApartmentFormScreenState extends State<ApartmentFormScreen> {
   String? _loadError;
 
   bool get _isEditing => widget.apartment != null;
+  bool get _isBusy => _isSaving || _isPickingImages;
 
   @override
   void initState() {
@@ -87,9 +99,8 @@ class _ApartmentFormScreenState extends State<ApartmentFormScreen> {
       text: apartment?.area.toString() ?? '',
     );
 
-    _imageUrlsController = TextEditingController(
-      text: apartment?.imageUrls.join('\n') ?? '',
-    );
+    _apartmentId = apartment?.id ?? _service.createApartmentId();
+    _existingImageUrls.addAll(apartment?.imageUrls ?? const <String>[]);
 
     _selectedTypeId = apartment?.apartmentTypeId;
 
@@ -133,32 +144,177 @@ class _ApartmentFormScreenState extends State<ApartmentFormScreen> {
     }
   }
 
-  // Chuyển nội dung URL thành danh sách
-  List<String> _parseImageUrls(String value) {
-    return value
-        .split('\n')
-        .map((url) => url.trim())
-        .where((url) => url.isNotEmpty)
-        .toList();
+  // Chọn nhiều ảnh từ thư viện; chưa upload ở bước này.
+  Future<void> _pickImages() async {
+    if (_isBusy) return;
+
+    setState(() {
+      _isPickingImages = true;
+    });
+
+    try {
+      final images = await _imagePicker.pickMultiImage();
+      if (!mounted || images.isEmpty) return;
+
+      final selected = <({XFile file, Uint8List bytes})>[];
+      var invalidCount = 0;
+
+      for (final image in images) {
+        try {
+          final length = await image.length();
+
+          if (length <= 0 || length > ImageStorageService.maxFileSize) {
+            invalidCount++;
+            continue;
+          }
+
+          final bytes = await image.readAsBytes();
+
+          if (bytes.isEmpty ||
+              bytes.length > ImageStorageService.maxFileSize) {
+            invalidCount++;
+            continue;
+          }
+
+          selected.add((file: image, bytes: bytes));
+        } catch (_) {
+          invalidCount++;
+        }
+      }
+
+      if (!mounted) return;
+
+      setState(() {
+        _newImages.addAll(selected);
+      });
+
+      if (invalidCount > 0) {
+        _showError('Đã bỏ qua $invalidCount ảnh không đọc được hoặc vượt 5 MB.');
+      }
+    } catch (_) {
+      _showError('Không thể chọn hình ảnh. Vui lòng thử lại.');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isPickingImages = false;
+        });
+      }
+    }
   }
 
-  // Lưu căn hộ
+  // Chỉ dọn file do service quản lý và thuộc đúng căn hộ này.
+  // Trả về số file chưa xác nhận được đã xóa.
+  Future<int> _deleteManagedImages(Iterable<String> urls) async {
+    var failedCount = 0;
+
+    for (final url in urls.toSet()) {
+      if (!_imageStorageService.isManagedImageUrl(
+        imageUrl: url,
+        apartmentId: _apartmentId,
+      )) {
+        continue;
+      }
+
+      try {
+        final deleted = await _imageStorageService.deleteImage(
+          imageUrl: url,
+          apartmentId: _apartmentId,
+        );
+
+        if (!deleted) failedCount++;
+      } catch (_) {
+        failedCount++;
+      }
+    }
+
+    return failedCount;
+  }
+
+  // Nếu đã gửi yêu cầu ghi Firestore, kiểm tra dữ liệu trên máy chủ
+  // trước khi xóa ảnh mới. Không xóa ảnh vẫn đang được tham chiếu.
+  Future<String> _rollbackUploadedImages(
+    List<String> uploadedUrls, {
+    required bool firestoreWriteStarted,
+  }) async {
+    if (uploadedUrls.isEmpty) return '';
+
+    final referenced = <String>{};
+
+    if (firestoreWriteStarted) {
+      try {
+        final serverUrls =
+            await _service.readImageUrlsFromServer(_apartmentId);
+        if (serverUrls != null) {
+          referenced.addAll(serverUrls);
+        }
+      } catch (_) {
+        return ' Chưa xác minh được dữ liệu Firestore; ảnh mới được giữ lại '
+            'để tránh mất ảnh. Vui lòng kiểm tra lại danh sách căn hộ.';
+      }
+    }
+
+    final unusedUrls = uploadedUrls.where(
+      (url) => !referenced.contains(url),
+    );
+
+    final failedCount = await _deleteManagedImages(unusedUrls);
+
+    final someReferenced = uploadedUrls.any(referenced.contains);
+
+    final notes = <String>[
+      if (someReferenced)
+        'Một số ảnh mới đã có trong Firestore. Hãy kiểm tra lại căn hộ.',
+      if (failedCount > 0)
+        'Chưa xác nhận xóa được $failedCount ảnh không được sử dụng.',
+    ];
+
+    return notes.isEmpty ? '' : ' ${notes.join(' ')}';
+  }
+
+  // Hiển thị lỗi theo loại dịch vụ.
+  String _saveErrorMessage(Object error) {
+    if (error is FirebaseException) {
+      return 'Không thể lưu căn hộ: ${error.code}';
+    }
+    if (error is StorageException) {
+      return 'Không thể xử lý ảnh: ${error.message}';
+    }
+    if (error is StateError) {
+      return error.message;
+    }
+    if (error is ArgumentError) {
+      return error.message.toString();
+    }
+    return 'Đã xảy ra lỗi. Vui lòng thử lại.';
+  }
+
+  // Lưu căn hộ: upload trước, ghi Firestore, rồi dọn ảnh cũ.
   Future<void> _save() async {
-    if (!_formKey.currentState!.validate()) {
+    if (_isBusy || !_formKey.currentState!.validate()) {
       return;
     }
 
-    if (_selectedTypeId == null) {
-      return;
-    }
+    if (_selectedTypeId == null) return;
 
     setState(() {
       _isSaving = true;
     });
 
+    final uploadedUrls = <String>[];
+    var firestoreWriteStarted = false;
+
     try {
+      // Upload từng ảnh mới.
+      for (final image in _newImages) {
+        final url = await _imageStorageService.uploadImage(
+          image: image.file,
+          apartmentId: _apartmentId,
+        );
+        uploadedUrls.add(url);
+      }
+
       final apartment = ApartmentModel(
-        id: widget.apartment?.id ?? '',
+        id: _apartmentId,
         name: _nameController.text.trim(),
         description: _descriptionController.text.trim(),
         address: _addressController.text.trim(),
@@ -167,7 +323,7 @@ class _ApartmentFormScreenState extends State<ApartmentFormScreen> {
         apartmentTypeId: _selectedTypeId!,
         amenityIds: _selectedAmenityIds.toList(),
 
-        imageUrls: _parseImageUrls(_imageUrlsController.text),
+        imageUrls: [..._existingImageUrls, ...uploadedUrls],
 
         pricePerNight: int.parse(_priceController.text.trim()),
         maxGuests: int.parse(_maxGuestsController.text.trim()),
@@ -179,30 +335,52 @@ class _ApartmentFormScreenState extends State<ApartmentFormScreen> {
         status: _status,
       );
 
+      firestoreWriteStarted = true;
+
       if (_isEditing) {
-        await _service.updateApartment(apartment);
+        await _service.updateApartment(
+          apartment,
+          expectedImageUrls: widget.apartment!.imageUrls,
+        );
       } else {
         await _service.addApartment(apartment);
       }
+    } catch (error) {
+      // Chỉ xử lý rollback khi chưa xác nhận lưu thành công.
+      final warning = await _rollbackUploadedImages(
+        uploadedUrls,
+        firestoreWriteStarted: firestoreWriteStarted,
+      );
+      _showError('${_saveErrorMessage(error)}$warning');
 
-      if (!mounted) return;
-
-      Navigator.pop(context, true);
-    } on FirebaseException catch (e) {
-      _showError('Không thể lưu căn hộ: ${e.code}');
-    } on StateError catch (e) {
-      _showError(e.message);
-    } on ArgumentError catch (e) {
-      _showError(e.message.toString());
-    } catch (e) {
-      _showError('Đã xảy ra lỗi. Vui lòng thử lại.');
-    } finally {
       if (mounted) {
         setState(() {
           _isSaving = false;
         });
       }
+      return;
     }
+
+    // Firestore đã lưu thành công. Không rollback ảnh mới từ đây.
+    // Ảnh cũ chỉ được dọn sau khi URL đã bỏ khỏi Firestore.
+    final removedUrls = (widget.apartment?.imageUrls ?? const <String>[])
+        .where((url) => !_existingImageUrls.contains(url));
+
+    final failedCount = await _deleteManagedImages(removedUrls);
+
+    if (!mounted) return;
+
+    setState(() {
+      _isSaving = false;
+    });
+
+    if (failedCount > 0) {
+      _showError(
+        'Đã lưu căn hộ nhưng chưa xác nhận xóa được $failedCount ảnh cũ.',
+      );
+    }
+
+    Navigator.pop(context, true);
   }
 
   // Hiển thị lỗi
@@ -248,19 +426,118 @@ class _ApartmentFormScreenState extends State<ApartmentFormScreen> {
     return null;
   }
 
-  // Validation URL hình ảnh
-  String? _validateImageUrls(String? value) {
-    final urls = _parseImageUrls(value ?? '');
+  // Khung hình xem trước có nút loại bỏ.
+  Widget _imageTile({
+    required Widget preview,
+    required VoidCallback onRemove,
+  }) {
+    final colors = Theme.of(context).colorScheme;
 
-    for (final url in urls) {
-      final uri = Uri.tryParse(url);
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(12),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          ColoredBox(
+            color: colors.surfaceContainerHighest,
+            child: preview,
+          ),
+          Positioned(
+            top: 4,
+            right: 4,
+            child: IconButton.filledTonal(
+              tooltip: 'Loại bỏ ảnh',
+              onPressed: _isBusy ? null : onRemove,
+              icon: const Icon(Icons.close),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
-      if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) {
-        return 'Vui lòng nhập URL HTTPS hợp lệ';
-      }
-    }
+  Widget _imageError() {
+    return const Center(
+      child: Icon(Icons.broken_image_outlined, size: 36),
+    );
+  }
 
-    return null;
+  // Hiển thị ảnh cũ và ảnh vừa chọn trước khi lưu.
+  Widget _buildImages() {
+    final count = _existingImageUrls.length + _newImages.length;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (count == 0)
+          const Text('Chưa có hình ảnh.'),
+        if (count > 0)
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: count,
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 2,
+              crossAxisSpacing: 8,
+              mainAxisSpacing: 8,
+              childAspectRatio: 4 / 3,
+            ),
+            itemBuilder: (context, index) {
+              if (index < _existingImageUrls.length) {
+                return _imageTile(
+                  preview: Image.network(
+                    _existingImageUrls[index],
+                    fit: BoxFit.cover,
+                    errorBuilder: (context, error, stackTrace) =>
+                        _imageError(),
+                  ),
+                  onRemove: () {
+                    setState(() {
+                      _existingImageUrls.removeAt(index);
+                    });
+                  },
+                );
+              }
+
+              final newIndex = index - _existingImageUrls.length;
+              final image = _newImages[newIndex];
+
+              return _imageTile(
+                preview: Image.memory(
+                  image.bytes,
+                  fit: BoxFit.cover,
+                  cacheWidth: 480,
+                  errorBuilder: (context, error, stackTrace) =>
+                      _imageError(),
+                ),
+                onRemove: () {
+                  setState(() {
+                    _newImages.removeAt(newIndex);
+                  });
+                },
+              );
+            },
+          ),
+        const SizedBox(height: 12),
+        OutlinedButton.icon(
+          onPressed: _isBusy ? null : _pickImages,
+          icon: _isPickingImages
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(Icons.add_photo_alternate_outlined),
+          label: Text(_isPickingImages ? 'Đang chọn ảnh...' : 'Thêm ảnh'),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          'JPEG, PNG, WebP · Tối đa 5 MB mỗi ảnh',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        const SizedBox(height: 24),
+      ],
+    );
   }
 
   // Widget ô nhập liệu dùng chung trong Form
@@ -278,7 +555,7 @@ class _ApartmentFormScreenState extends State<ApartmentFormScreen> {
 
       child: TextFormField(
         controller: controller,
-        enabled: !_isSaving,
+        enabled: !_isBusy,
         keyboardType: keyboardType,
         validator: validator,
         maxLines: maxLines,
@@ -312,7 +589,6 @@ class _ApartmentFormScreenState extends State<ApartmentFormScreen> {
     _bedroomsController.dispose();
     _bathroomsController.dispose();
     _areaController.dispose();
-    _imageUrlsController.dispose();
 
     super.dispose();
   }
@@ -320,7 +596,7 @@ class _ApartmentFormScreenState extends State<ApartmentFormScreen> {
   @override
   Widget build(BuildContext context) {
     return PopScope(
-      canPop: !_isSaving,
+      canPop: !_isBusy,
 
       child: Scaffold(
         appBar: AppBar(
@@ -405,7 +681,7 @@ class _ApartmentFormScreenState extends State<ApartmentFormScreen> {
                 );
               }).toList(),
 
-              onChanged: _isSaving
+              onChanged: _isBusy
                   ? null
                   : (value) {
                       setState(() {
@@ -489,7 +765,7 @@ class _ApartmentFormScreenState extends State<ApartmentFormScreen> {
 
                   selected: _selectedAmenityIds.contains(amenity.id),
 
-                  onSelected: _isSaving
+                  onSelected: _isBusy
                       ? null
                       : (selected) {
                           setState(() {
@@ -509,14 +785,7 @@ class _ApartmentFormScreenState extends State<ApartmentFormScreen> {
             // HÌNH ẢNH
             _sectionTitle('Hình ảnh'),
 
-            _input(
-              controller: _imageUrlsController,
-              label: 'URL hình ảnh',
-              hintText: 'Mỗi dòng một URL HTTPS',
-              keyboardType: TextInputType.multiline,
-              maxLines: 4,
-              validator: _validateImageUrls,
-            ),
+            _buildImages(),
 
             // TRẠNG THÁI
             _sectionTitle('Trạng thái'),
@@ -545,7 +814,7 @@ class _ApartmentFormScreenState extends State<ApartmentFormScreen> {
                 ),
               ],
 
-              onChanged: _isSaving
+              onChanged: _isBusy
                   ? null
                   : (value) {
                       if (value == null) return;
@@ -560,7 +829,7 @@ class _ApartmentFormScreenState extends State<ApartmentFormScreen> {
 
             // NÚT LƯU
             FilledButton(
-              onPressed: _isSaving || _apartmentTypes.isEmpty ? null : _save,
+              onPressed: _isBusy || _apartmentTypes.isEmpty ? null : _save,
 
               child: _isSaving
                   ? const SizedBox(

@@ -78,9 +78,17 @@ class _ApartmentManagementScreenState extends State<ApartmentManagementScreen> {
     if (!mounted || confirmed != true) return;
 
     try {
-      await _service.deleteApartment(apartment.id);
+      final failedCount = await _service.deleteApartment(apartment.id);
 
-      _showMessage('Xóa căn hộ thành công.');
+      if (failedCount == 0) {
+        _showMessage('Xóa căn hộ thành công.');
+      } else {
+        _showMessage(
+          'Đã xóa căn hộ nhưng chưa xác nhận xóa được '
+          '$failedCount hình ảnh.',
+          isError: true,
+        );
+      }
     } on FirebaseException catch (e) {
       _showMessage('Không thể xóa căn hộ: ${e.code}', isError: true);
     } on StateError catch (e) {
