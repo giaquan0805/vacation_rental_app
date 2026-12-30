@@ -2,12 +2,13 @@ import 'package:material_ui/material_ui.dart';
 import 'package:firebase_core/firebase_core.dart';
 
 import '../../../core/utils/price_formatter.dart';
-
 import '../../../data/models/apartment_model.dart';
 
 import '../../../data/services/apartment_service.dart';
 import '../../../data/services/apartment_type_service.dart';
 import '../../../data/services/amenity_service.dart';
+
+import '../../booking/screens/booking_form_screen.dart';
 
 class ApartmentDetailScreen extends StatefulWidget {
   final String apartmentId;
@@ -43,6 +44,24 @@ class _ApartmentDetailScreenState extends State<ApartmentDetailScreen> {
       typeNames: {for (final type in types) type.id: type.name},
 
       amenityNames: {for (final amenity in amenities) amenity.id: amenity.name},
+    );
+  }
+
+  // Mở màn hình đặt căn hộ
+  Future<void> _openBookingForm(ApartmentModel apartment) async {
+    final result = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (context) => BookingFormScreen(apartment: apartment),
+      ),
+    );
+
+    if (!mounted || result != true) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Đặt căn hộ thành công. Vui lòng chờ Admin xác nhận.'),
+      ),
     );
   }
 
@@ -236,6 +255,27 @@ class _ApartmentDetailScreenState extends State<ApartmentDetailScreen> {
               const SizedBox(height: 24),
 
               _buildCatalog(apartment),
+
+              // Nút đặt căn hộ
+              if (apartment.status == 'active') ...[
+                const SizedBox(height: 24),
+
+                const Divider(),
+
+                const SizedBox(height: 16),
+
+                SizedBox(
+                  width: double.infinity,
+
+                  child: FilledButton.icon(
+                    onPressed: () => _openBookingForm(apartment),
+
+                    icon: const Icon(Icons.calendar_month_outlined),
+
+                    label: const Text('Đặt căn hộ'),
+                  ),
+                ),
+              ],
             ],
           ),
         ),
@@ -379,6 +419,7 @@ class _ApartmentGalleryState extends State<_ApartmentGallery> {
             itemBuilder: (context, index) {
               return Image.network(
                 widget.imageUrls[index],
+
                 fit: BoxFit.cover,
 
                 errorBuilder: (context, error, stackTrace) {

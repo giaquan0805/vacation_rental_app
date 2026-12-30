@@ -292,8 +292,391 @@ service cloud.firestore {
         && validApartment(request.resource.data)
         && request.resource.data.updatedAt == request.time;
 
-      // Chỉ Admin được xóa căn hộ
-      allow delete: if isAdmin();
+      // Admin chỉ được xóa căn hộ chưa có lịch sử đặt phòng
+      allow delete: if isAdmin()
+        && !exists(
+          /databases/$(database)/documents/apartmentBookingGuards/$(apartmentId)
+        );
+    }
+
+// BOOKING
+
+    // Ngày hiện tại theo múi giờ Việt Nam
+    function bookingToday() {
+      return (request.time + duration.value(7, 'h')).date();
+    }
+
+    // Chuyển ngày thành dayIndex
+    function bookingDayIndex(date) {
+      return int(date.toMillis() / 86400000);
+    }
+
+    // Kiểm tra một đêm đã được khóa cho đúng Booking
+    function validBookingDay(apartmentId, bookingId, dayIndex) {
+      let dayKey = string(dayIndex);
+
+      let day = getAfter(
+        /databases/$(database)/documents/apartments/$(apartmentId)/bookingDays/$(dayKey)
+      ).data;
+
+      return day.bookingId == bookingId
+        && day.dayIndex == dayIndex;
+    }
+
+    // Kiểm tra toàn bộ các đêm của đơn đặt
+    function validBookingDays(data, bookingId) {
+      let start = bookingDayIndex(data.checkIn);
+      let nights = data.totalNights;
+      let apartmentId = data.apartmentId;
+
+      return validBookingDay(apartmentId, bookingId, start)
+
+        && (nights < 2 ||
+          validBookingDay(apartmentId, bookingId, start + 1))
+
+        && (nights < 3 ||
+          validBookingDay(apartmentId, bookingId, start + 2))
+
+        && (nights < 4 ||
+          validBookingDay(apartmentId, bookingId, start + 3))
+
+        && (nights < 5 ||
+          validBookingDay(apartmentId, bookingId, start + 4))
+
+        && (nights < 6 ||
+          validBookingDay(apartmentId, bookingId, start + 5))
+
+        && (nights < 7 ||
+          validBookingDay(apartmentId, bookingId, start + 6));
+    }
+
+    // Kiểm tra dữ liệu khi tạo Booking
+    function validBookingCreate(data, bookingId) {
+      let user = get(
+        /databases/$(database)/documents/users/$(request.auth.uid)
+      ).data;
+
+      let apartment = get(
+        /databases/$(database)/documents/apartments/$(data.apartmentId)
+      ).data;
+
+      return user.role == 'customer'
+        && user.isActive == true
+
+        && data.keys().hasOnly([
+          'customerId',
+          'apartmentId',
+          'apartmentName',
+          'checkIn',
+          'checkOut',
+          'guests',
+          'totalNights',
+          'pricePerNight',
+          'totalPrice',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+
+        && data.customerId == request.auth.uid
+
+        && data.apartmentId is string
+        && data.apartmentId.matches('[^/]+')
+
+        && apartment.status == 'active'
+        && data.apartmentName == apartment.name
+
+        && data.checkIn is timestamp
+        && data.checkOut is timestamp
+
+        && data.checkIn == data.checkIn.date()
+        && data.checkOut == data.checkOut.date()
+
+        && data.checkIn >= bookingToday()
+        && data.checkOut > data.checkIn
+
+        && data.totalNights is int
+        && data.totalNights >= 1
+        && data.totalNights <= 7
+
+        && data.checkOut == data.checkIn
+            + duration.value(data.totalNights, 'd')
+
+        && data.guests is int
+        && data.guests > 0
+        && data.guests <= apartment.maxGuests
+
+        && data.pricePerNight is int
+        && data.pricePerNight > 0
+        && data.pricePerNight == apartment.pricePerNight
+
+        && data.totalPrice is int
+        && data.totalPrice ==
+            data.pricePerNight * data.totalNights
+
+        && data.status == 'pending'
+
+        && data.createdAt == request.time
+        && data.updatedAt == request.time
+
+        && existsAfter(
+          /databases/$(database)/documents/apartmentBookingGuards/$(data.apartmentId)
+        )
+
+        && validBookingDays(data, bookingId);
+    }
+
+    // Kiểm tra quyền chuyển trạng thái Booking
+    function validBookingTransition(oldData, newStatus) {
+      let user = get(
+        /databases/$(database)/documents/users/$(request.auth.uid)
+      ).data;
+
+      let today = bookingToday();
+
+      return user.isActive == true
+        && (
+          // Customer hủy đơn đặt của chính mình
+          (
+            user.role == 'customer'
+            && oldData.customerId == request.auth.uid
+            && oldData.status in ['pending', 'confirmed']
+            && newStatus == 'cancelled'
+            && today < oldData.checkIn
+          )
+
+          ||
+
+          // Admin chuyển trạng thái
+          (
+            user.role == 'admin'
+            && (
+              // Xác nhận
+              (
+                oldData.status == 'pending'
+                && newStatus == 'confirmed'
+                && today <= oldData.checkIn
+              )
+
+              ||
+
+              // Từ chối
+              (
+                oldData.status == 'pending'
+                && newStatus == 'rejected'
+              )
+
+              ||
+
+              // Hủy
+              (
+                oldData.status in ['pending', 'confirmed']
+                && newStatus == 'cancelled'
+                && today < oldData.checkIn
+              )
+
+              ||
+
+              // Hoàn thành
+              (
+                oldData.status == 'confirmed'
+                && newStatus == 'completed'
+                && today >= oldData.checkOut
+              )
+            )
+          )
+        );
+    }
+
+    // Kiểm tra một đêm đã được giải phóng
+    function releasedBookingDay(apartmentId, dayIndex) {
+      let dayKey = string(dayIndex);
+
+      return !existsAfter(
+        /databases/$(database)/documents/apartments/$(apartmentId)/bookingDays/$(dayKey)
+      );
+    }
+
+    // Kiểm tra tất cả các đêm của Booking đã được giải phóng
+    function releasedBookingDays(data) {
+      let start = bookingDayIndex(data.checkIn);
+      let nights = data.totalNights;
+      let apartmentId = data.apartmentId;
+
+      return nights >= 1
+        && nights <= 7
+
+        && releasedBookingDay(apartmentId, start)
+
+        && (nights < 2 ||
+          releasedBookingDay(apartmentId, start + 1))
+
+        && (nights < 3 ||
+          releasedBookingDay(apartmentId, start + 2))
+
+        && (nights < 4 ||
+          releasedBookingDay(apartmentId, start + 3))
+
+        && (nights < 5 ||
+          releasedBookingDay(apartmentId, start + 4))
+
+        && (nights < 6 ||
+          releasedBookingDay(apartmentId, start + 5))
+
+        && (nights < 7 ||
+          releasedBookingDay(apartmentId, start + 6));
+    }
+
+    // Collection bookings
+    match /bookings/{bookingId} {
+
+      // Admin xem toàn bộ đơn đặt
+      // Customer chỉ xem đơn đặt của mình
+      allow read: if isAdmin()
+        || (
+          isActiveUser()
+          && resource.data.customerId == request.auth.uid
+        );
+
+      // Customer tạo đơn đặt mới
+      allow create: if isSignedIn()
+        && validBookingCreate(request.resource.data, bookingId);
+
+      // Cập nhật trạng thái Booking
+      allow update: if isSignedIn()
+
+        // Chỉ được thay đổi trạng thái và thời gian cập nhật
+        && request.resource.data.diff(resource.data)
+            .affectedKeys().hasOnly([
+              'status', 'updatedAt'
+            ])
+
+        && request.resource.data.updatedAt == request.time
+
+        // Kiểm tra quyền và nghiệp vụ
+        && validBookingTransition(
+          resource.data,
+          request.resource.data.status
+        )
+
+        // Nếu hủy hoặc từ chối thì phải giải phóng toàn bộ đêm
+        && (
+          !(request.resource.data.status in [
+            'cancelled', 'rejected'
+          ])
+
+          || releasedBookingDays(resource.data)
+        );
+
+      // Không xóa lịch sử đặt căn hộ
+      allow delete: if false;
+    }
+
+    // Subcollection bookingDays
+    match /apartments/{apartmentId}/bookingDays/{dayKey} {
+
+      function validDayCreate(data) {
+        let booking = getAfter(
+          /databases/$(database)/documents/bookings/$(data.bookingId)
+        ).data;
+
+        return data.keys().hasOnly([
+          'bookingId',
+          'dayIndex'
+        ])
+
+          && data.bookingId is string
+          && data.bookingId.matches('[^/]+')
+
+          && data.dayIndex is int
+          && string(data.dayIndex) == dayKey
+
+          && booking.customerId == request.auth.uid
+          && booking.apartmentId == apartmentId
+
+          && booking.status == 'pending'
+          && booking.createdAt == request.time
+
+          && data.dayIndex >= bookingDayIndex(booking.checkIn)
+          && data.dayIndex < bookingDayIndex(booking.checkOut);
+      }
+
+      // Người dùng đang hoạt động được kiểm tra lịch trống
+      allow get: if isActiveUser();
+
+      allow list: if false;
+
+      // Chỉ tạo khóa ngày cùng với đơn đặt hợp lệ
+      allow create: if isSignedIn()
+        && validDayCreate(request.resource.data);
+
+      // Không cho phép ghi đè ngày đã được đặt
+      allow update: if false;
+
+      // Kiểm tra ngày được giải phóng cùng với Booking hợp lệ
+function validDayDelete() {
+  let booking = getAfter(
+    /databases/$(database)/documents/bookings/$(resource.data.bookingId)
+  ).data;
+
+  return booking.apartmentId == apartmentId
+
+    && resource.data.dayIndex is int
+
+    && string(resource.data.dayIndex) == dayKey
+
+    && resource.data.dayIndex >= bookingDayIndex(
+      booking.checkIn
+    )
+
+    && resource.data.dayIndex < bookingDayIndex(
+      booking.checkOut
+    )
+
+    && booking.status in ['cancelled', 'rejected']
+
+    && booking.updatedAt == request.time;
+}
+
+    // Chỉ giải phóng ngày khi Booking được hủy hoặc từ chối
+    allow delete: if isSignedIn()
+      && validDayDelete();
+    }
+
+    // Collection apartmentBookingGuards
+    match /apartmentBookingGuards/{apartmentId} {
+
+      function validGuardCreate(data) {
+        let booking = getAfter(
+          /databases/$(database)/documents/bookings/$(data.bookingId)
+        ).data;
+
+        return data.keys().hasOnly([
+          'bookingId',
+          'createdAt'
+        ])
+
+          && data.bookingId is string
+          && data.bookingId.matches('[^/]+')
+
+          && data.createdAt == request.time
+
+          && booking.customerId == request.auth.uid
+          && booking.apartmentId == apartmentId
+
+          && booking.status == 'pending'
+          && booking.createdAt == request.time;
+      }
+
+      allow get: if isActiveUser();
+
+      allow list: if false;
+
+      allow create: if isSignedIn()
+        && validGuardCreate(request.resource.data);
+
+      // Giữ lại dấu mốc căn hộ đã phát sinh đơn đặt
+      allow update, delete: if false;
     }
   
     // Mặc định từ chối truy cập các Collection chưa cấu hình
