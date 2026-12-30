@@ -30,6 +30,23 @@ class ApartmentService {
     });
   }
 
+  // Lấy danh sách căn hộ đang hoạt động (Customer)
+  Stream<List<ApartmentModel>> watchActiveApartments() {
+    return _apartments.where('status', isEqualTo: 'active').snapshots().map((
+      snapshot,
+    ) {
+      final apartments = snapshot.docs
+          .map((doc) => ApartmentModel.fromFirestore(doc))
+          .toList();
+
+      apartments.sort(
+        (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
+      );
+
+      return apartments;
+    });
+  }
+
   // Thêm căn hộ
   Future<void> addApartment(ApartmentModel apartment) async {
     _validate(apartment);
@@ -334,5 +351,16 @@ class ApartmentService {
     }
 
     return List<String>.from(snapshot.data()?['imageUrls'] ?? []);
+  }
+
+  // Theo dõi thông tin chi tiết của một căn hộ
+  Stream<ApartmentModel?> watchApartmentById(String id) {
+    return _apartments.doc(id).snapshots().map((snapshot) {
+      if (!snapshot.exists) {
+        return null;
+      }
+
+      return ApartmentModel.fromFirestore(snapshot);
+    });
   }
 }
